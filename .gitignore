@@ -1,3 +1,6 @@
 .worktrees/
 /bin/
 /.superpowers/
+.opencode/
+
+docs/superpowers

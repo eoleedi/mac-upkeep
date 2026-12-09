@@ -2,6 +2,8 @@
 
 Run macOS maintenance commands concurrently in a terminal interface with live logs, cancellation, and retries.
 
+Select an upkeep task in the left sidebar to see its log on the right. Narrow terminals use a stacked layout.
+
 ## Prerequisites
 
 - macOS

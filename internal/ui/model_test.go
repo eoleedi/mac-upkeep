@@ -178,8 +178,8 @@ func TestSelectionBoundsAndFocus(t *testing.T) {
 		t.Fatal("enter did not visibly focus the log")
 	}
 	model = press(t, model, "esc")
-	if model.focusLog || !strings.Contains(model.View(), "OVERVIEW FOCUS") {
-		t.Fatal("escape did not visibly focus the overview")
+	if model.focusLog || !strings.Contains(model.View(), "SIDEBAR FOCUS") {
+		t.Fatal("escape did not visibly focus the sidebar")
 	}
 }
 
@@ -350,7 +350,7 @@ func TestBlockingRetryDoesNotBlockUpdateAndReturnsTaskScopedResult(t *testing.T)
 
 	result.model = press(t, result.model, "down")
 	view := result.model.View()
-	if !strings.Contains(lineContaining(view, "Alpha"), "retry blocked") || strings.Contains(lineContaining(view, "Beta"), "retry blocked") {
+	if result.model.tasks[0].RetryErr == nil || result.model.tasks[0].RetryErr.Error() != "retry blocked" || result.model.tasks[1].RetryErr != nil {
 		t.Fatalf("task a retry error was not associated with task a:\n%s", view)
 	}
 	result.model = press(t, result.model, "up")
@@ -419,12 +419,76 @@ func TestTickRestartsOnceWhenRetryBecomesActive(t *testing.T) {
 	}
 }
 
+func TestSidebarPlacesTasksBesideLog(t *testing.T) {
+	model := newTestModel(t, []runner.Task{{ID: "brew", Name: "Homebrew"}, {ID: "npm", Name: "npm"}})
+	model = updateModel(t, model, runner.Event{TaskID: "brew", Output: "brew output"})
+	view := model.View()
+	line := lineContaining(view, "> [ ] Homebrew")
+	if !strings.Contains(line, "brew output") {
+		t.Fatalf("selected task and log are not side by side:\n%s", view)
+	}
+	if model.viewport.Width != model.width-model.sidebarWidth()-3 || model.viewport.Height != model.height-4 {
+		t.Fatalf("viewport does not fill the right pane: %dx%d", model.viewport.Width, model.viewport.Height)
+	}
+	sidebar := model.sidebarView()
+	if !strings.Contains(sidebar[1], "Homebrew") || !strings.Contains(sidebar[2], "npm") {
+		t.Fatalf("sidebar tasks do not occupy consecutive single rows:\n%s", strings.Join(sidebar, "\n"))
+	}
+	model = press(t, model, "down")
+	model = updateModel(t, model, runner.Event{TaskID: "npm", Output: "npm output"})
+	if view = model.View(); !strings.Contains(view, "> [ ] npm") || !strings.Contains(view, "npm output") || strings.Contains(view, "brew output") {
+		t.Fatalf("sidebar selection did not switch logs:\n%s", view)
+	}
+}
+
+func TestSidebarFallsBackAndRestoresOnResize(t *testing.T) {
+	model := newTestModel(t, []runner.Task{{ID: "brew", Name: "Homebrew"}})
+	model = updateModel(t, model, runner.Event{TaskID: "brew", Output: "output line"})
+	model = updateModel(t, model, tea.WindowSizeMsg{Width: 50, Height: 12})
+	if model.hasSidebar() || model.viewport.Width != 48 {
+		t.Fatal("narrow terminal did not use the full-width stacked log")
+	}
+	if strings.Contains(lineContaining(model.View(), "> [ ] Homebrew"), "output line") {
+		t.Fatal("narrow terminal still displays tasks beside logs")
+	}
+	model = updateModel(t, model, tea.WindowSizeMsg{Width: 100, Height: 24})
+	if !model.hasSidebar() || !strings.Contains(lineContaining(model.View(), "> [ ] Homebrew"), "output line") {
+		t.Fatalf("sidebar did not restore after resizing:\n%s", model.View())
+	}
+	model = press(t, model, "?")
+	if model.viewport.Height != model.height-5 {
+		t.Fatal("expanded help did not reserve a second footer row")
+	}
+}
+
+func TestSingleRowSidebarShowsSelectedErrorInLogPane(t *testing.T) {
+	model := newTestModel(t, []runner.Task{{ID: "a", Name: "Alpha"}, {ID: "b", Name: "Beta"}})
+	model = updateModel(t, model, runner.Event{TaskID: "a", Status: runner.Failed, Err: errors.New("command failed")})
+	if !strings.Contains(model.sidebarView()[2], "Beta") {
+		t.Fatal("failure added a second sidebar row")
+	}
+	if !strings.Contains(model.logView()[1], "command failed") || model.viewport.Height != model.height-5 {
+		t.Fatal("selected error did not reserve a row in the log pane")
+	}
+	if len(model.sidebarView()) != len(model.logView()) {
+		t.Fatal("error detail misaligned the panes")
+	}
+	model = press(t, model, "down")
+	if strings.Contains(model.View(), "command failed") || model.viewport.Height != model.height-4 {
+		t.Fatal("switching tasks did not clear the selected error row")
+	}
+}
+
 func TestResponsiveLayoutAtRequiredSizes(t *testing.T) {
 	tasks := make([]runner.Task, 8)
 	for i := range tasks {
 		tasks[i] = runner.Task{ID: fmt.Sprintf("task-%d", i), Name: fmt.Sprintf("Task %d", i)}
 	}
-	for _, size := range []tea.WindowSizeMsg{{Width: 80, Height: 24}, {Width: 50, Height: 12}} {
+	for _, size := range []tea.WindowSizeMsg{
+		{Width: 80, Height: 24}, {Width: 50, Height: 12},
+		{Width: 70, Height: 7}, {Width: 69, Height: 12},
+		{Width: 120, Height: 40}, {Width: 100, Height: 8},
+	} {
 		t.Run(fmt.Sprintf("%dx%d", size.Width, size.Height), func(t *testing.T) {
 			model := newTestModel(t, tasks)
 			for i := range tasks {

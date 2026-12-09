@@ -72,7 +72,7 @@ func New(tasks []runner.Task, controller Controller, events <-chan runner.Event)
 		views[i] = taskView{Task: task, Status: runner.Queued}
 	}
 
-	return Model{
+	m := Model{
 		tasks:         views,
 		viewport:      viewport.New(1, 1),
 		followLog:     true,
@@ -83,6 +83,8 @@ func New(tasks []runner.Task, controller Controller, events <-chan runner.Event)
 		now:           time.Now(),
 		tickScheduled: true,
 	}
+	m.resizeViewport()
+	return m
 }
 
 func (m Model) Init() tea.Cmd {
@@ -259,7 +261,7 @@ func (m *Model) applyEvent(event runner.Event) {
 			}
 		}
 		if i == m.selected {
-			m.refreshViewport()
+			m.resizeViewport()
 		}
 		return
 	}
@@ -285,7 +287,7 @@ func (m *Model) selectTask(selected int) {
 	}
 	m.selected = max(0, min(selected, len(m.tasks)-1))
 	m.followLog = true
-	m.refreshViewport()
+	m.resizeViewport()
 }
 
 func (m *Model) retrySelected() tea.Cmd {
@@ -298,6 +300,7 @@ func (m *Model) retrySelected() tea.Cmd {
 	}
 	task.RetryErr = nil
 	taskID := task.Task.ID
+	m.resizeViewport()
 	return func() tea.Msg {
 		return retryResultMsg{taskID: taskID, err: m.controller.Retry(taskID)}
 	}
@@ -311,6 +314,9 @@ func (m *Model) applyTaskActionResult(taskID string, err error) {
 	for i := range m.tasks {
 		if m.tasks[i].Task.ID == taskID {
 			m.tasks[i].RetryErr = err
+			if i == m.selected {
+				m.resizeViewport()
+			}
 			return
 		}
 	}
@@ -322,6 +328,7 @@ func (m *Model) cancelSelected() tea.Cmd {
 	}
 	m.tasks[m.selected].RetryErr = nil
 	taskID := m.tasks[m.selected].Task.ID
+	m.resizeViewport()
 	return func() tea.Msg {
 		return cancelTaskResultMsg{taskID: taskID, err: m.controller.CancelTask(taskID)}
 	}
@@ -368,13 +375,35 @@ func (m Model) activeTaskCount() int {
 
 func (m *Model) resizeViewport() {
 	helpRows := m.helpRows()
-	overviewRows := m.overviewRows()
-	m.viewport.Width = max(1, m.width-2)
-	m.viewport.Height = max(1, m.height-1-overviewRows-helpRows-2)
+	m.viewport.Width = max(1, m.logWidth()-2)
+	m.viewport.Height = max(1, m.height-1-helpRows-2)
+	if !m.hasSidebar() {
+		m.viewport.Height = max(1, m.viewport.Height-m.overviewRows())
+	} else if m.selectedDetail() != "" {
+		m.viewport.Height = max(1, m.viewport.Height-1)
+	}
 	m.refreshViewport()
 }
 
+func (m Model) hasSidebar() bool {
+	return m.width >= 70 && m.height >= 7
+}
+
+func (m Model) sidebarWidth() int {
+	return min(36, max(30, m.width/3))
+}
+
+func (m Model) logWidth() int {
+	if m.hasSidebar() {
+		return m.width - m.sidebarWidth() - 1
+	}
+	return m.width
+}
+
 func (m Model) overviewRows() int {
+	if m.hasSidebar() {
+		return min(len(m.tasks), max(1, m.height-1-m.helpRows()-2))
+	}
 	available := max(1, (m.height-5)/2)
 	return min(len(m.tasks), available)
 }
